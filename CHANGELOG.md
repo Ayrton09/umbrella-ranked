@@ -2,6 +2,29 @@
 
 All notable changes to Umbrella Ranked System are documented in this file.
 
+## [1.8.0]
+
+### Added
+- `sm_rank_database` (default `ranked_db`): picks which `databases.cfg` entry the plugin uses, so MySQL or SQLite can be chosen from the plugin config, including an entry that already exists such as `default`.
+- Works without any database setup: if `databases.cfg` has no `ranked_db` entry, the plugin uses a local SQLite file (`data/sqlite/umbrella_ranked.sq3`). An entry named explicitly in `sm_rank_database` that does not exist is reported as an error instead, so data is never split between two databases by accident.
+- Translations for all 33 SourceMod languages. The file now uses `#format` with numbered parameters so each language can order the words naturally.
+- The plugin refuses to load, with a clear message, when the translations file is missing, unreadable or from another version. Before, it loaded anyway and threw an error on every chat message.
+
+### Changed
+- `sm_rank_min_kills` now defaults to `100`. Existing servers keep the value in their `umbrella_ranked.cfg`.
+- The database connection starts after the config is executed, so `sm_rank_database` from `umbrella_ranked.cfg` is respected.
+- The top 1 and top 5 join announcements reach each player in their own language instead of the server language.
+- The "this command can only be used in-game" reply is translated.
+- Log and error messages are in English.
+- Menu titles, menu lines and playtime strings use larger buffers, so long translations (Thai, Arabic, Greek, Chinese) are not cut off.
+- The rank reset error message says the rank reset failed (it mentioned only weapon stats).
+- Removed the cover image from the repository and rewrote the README (installation, database setup, updating, troubleshooting).
+- Built with SourceMod 1.12.0 build 7265.
+
+### Upgrade notes
+- Upload the new `umbrella_ranked.phrases.txt` together with the plugin: the old file does not have the new phrases and the plugin will not load with it.
+- SourceMod does not add new settings to an existing `cfg/sourcemod/umbrella_ranked.cfg`. Add `sm_rank_database` by hand if you need it, or delete the file to regenerate it.
+
 ## [1.7.0]
 
 ### Fixed

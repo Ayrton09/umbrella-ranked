@@ -9,6 +9,7 @@
 // VARIABLES GLOBALES
 // =============================================================================
 #define RANK_DB_CONNECTION "ranked_db"
+#define RANK_SQLITE_FALLBACK "umbrella_ranked"
 #define RANK_TOP1_SOUND "buttons/bell1.wav"
 #define RANK_MIN_POINTS 0
 #define RANK_DB_MAX_RETRIES 3
@@ -18,6 +19,25 @@
 EngineVersion g_GameEngine;
 Database g_hDatabase = null;
 char g_szDriver[16];
+char g_szDbConfName[64];
+bool g_bDbConnectStarted;
+
+// Toda frase que el plugin usa: si falta alguna, el archivo de traducciones
+// no está o es de otra versión, y cada mensaje de chat tiraría un error.
+static const char g_szRequiredPhrases[][] =
+{
+    "Rank Message", "Not Ranked", "Top1 Announce", "Top5 Announce", "Cooldown Message",
+    "Points Kill Change", "Points Death Change", "Points Teamkill Penalty", "Points Suicide Penalty",
+    "Points Assist", "Points MVP", "Objective Bomb Planted", "Objective Bomb Defused",
+    "Objective Bomb Exploded", "Objective Hostage Rescued", "Session Message", "Rank Disabled",
+    "Rank Not Enough Players", "Data Loading", "Command In Game Only", "Time Format Days", "Time Format",
+    "Top Time Title", "Time Line First", "Time Line Rest", "Top Title", "Top Line First", "Top Line Rest",
+    "Weapon Menu Title", "Top Weapon Title", "Weapon Line First", "Weapon Line Rest",
+    "Rank Position Error", "Top Load Error", "No Ranked Players Yet", "Top Time Load Error",
+    "No Playtime Yet", "Weapon Menu Load Error", "No Weapons Yet", "Weapon Top Load Error",
+    "No Weapon Kills Yet", "Reset Rank Cooldown", "Reset Rank Success", "Reset Rank Error",
+    "Reset Rank In Progress", "Reset Rank Confirm Title", "Reset Rank Confirm Yes", "Reset Rank Confirm No"
+};
 
 int g_iKills[MAXPLAYERS + 1];
 int g_iDeaths[MAXPLAYERS + 1];
@@ -51,6 +71,7 @@ bool g_bResetInProgress[MAXPLAYERS + 1];
 
 ConVar g_cvRankEnabled;
 ConVar g_cvMinPlayers;
+ConVar g_cvDatabase;
 
 ConVar g_cvStartPoints;
 ConVar g_cvMinKills;
@@ -92,7 +113,7 @@ public Plugin myinfo =
     name = "Umbrella Ranked System",
     author = "Ayrton09",
     description = "Ranking System: Points, KDR, Time & Weapons (CS:GO/CS:S)",
-    version = "1.7.0",
+    version = "1.8.0",
     url = "https://github.com/Ayrton09/umbrella-ranked"
 };
 
@@ -104,16 +125,18 @@ public void OnPluginStart()
     g_GameEngine = GetEngineVersion();
     if (g_GameEngine != Engine_CSGO && g_GameEngine != Engine_CSS)
     {
-        SetFailState("Este plugin solo soporta CS:GO y CS:S.");
+        SetFailState("This plugin only supports CS:GO and CS:S.");
     }
 
     LoadTranslations("umbrella_ranked.phrases.txt");
+    CheckTranslations();
 
     g_cvRankEnabled = CreateConVar("sm_rank_enabled", "1", "1 = Enabled, 0 = Disabled.", _, true, 0.0, true, 1.0);
     g_cvMinPlayers = CreateConVar("sm_rank_min_players", "2", "Minimum real players required for ranked points to count.", _, true, 0.0);
+    g_cvDatabase = CreateConVar("sm_rank_database", RANK_DB_CONNECTION, "Entry of addons/sourcemod/configs/databases.cfg to use (MySQL or SQLite). If it is ranked_db and that entry does not exist, a local SQLite file (data/sqlite/umbrella_ranked.sq3) is used. Applies on server restart.");
 
     g_cvStartPoints = CreateConVar("sm_rank_start_points", "1000", "Points a new player starts with.", _, true, 0.0);
-    g_cvMinKills = CreateConVar("sm_rank_min_kills", "1", "Minimum kills required to appear in tops / be ranked.", _, true, 0.0);
+    g_cvMinKills = CreateConVar("sm_rank_min_kills", "100", "Minimum kills required to appear in tops / be ranked.", _, true, 0.0);
     g_cvCmdCooldown = CreateConVar("sm_rank_cmd_cooldown", "3.0", "Cooldown (seconds) between rank commands per player.", _, true, 0.0);
     g_cvAutosaveInterval = CreateConVar("sm_rank_autosave_interval", "120.0", "Interval (seconds) between automatic saves. 0 = disabled.", _, true, 0.0);
     g_cvResetCooldownDays = CreateConVar("sm_rank_reset_cooldown_days", "30", "Days a player must wait between rank resets. 0 = no cooldown.", _, true, 0.0);
@@ -162,13 +185,30 @@ public void OnPluginStart()
     HookEvent("round_mvp", Event_RoundMVP);
 
     StartAutoSaveTimer();
-    ConnectDatabase();
 }
 
 public void OnConfigsExecuted()
 {
     PrecacheTop1Sound();
     StartAutoSaveTimer();
+
+    // La conexión espera al cfg para respetar sm_rank_database.
+    if (!g_bDbConnectStarted)
+    {
+        g_bDbConnectStarted = true;
+        ConnectDatabase();
+    }
+}
+
+void CheckTranslations()
+{
+    for (int i = 0; i < sizeof(g_szRequiredPhrases); i++)
+    {
+        if (!TranslationPhraseExists(g_szRequiredPhrases[i]))
+        {
+            SetFailState("Translation phrase \"%s\" not found: addons/sourcemod/translations/umbrella_ranked.phrases.txt is missing, unreadable or from another version. Upload the one from this release and restart the server.", g_szRequiredPhrases[i]);
+        }
+    }
 }
 
 public void OnMapStart()
@@ -450,7 +490,7 @@ bool CanUseRankCommand(int client, bool requireActive)
 {
     if (client <= 0 || !IsClientInGame(client))
     {
-        ReplyToCommand(client, "[Umbrella Ranked] This command can only be used in-game.");
+        ReplyToCommand(client, "[Umbrella Ranked] %t", "Command In Game Only");
         return false;
     }
 
@@ -749,7 +789,7 @@ void ShowResetRankConfirmMenu(int client)
 {
     Menu menu = new Menu(MenuHandler_ResetRankConfirm);
 
-    char title[128];
+    char title[256];
     Format(title, sizeof(title), "%T", "Reset Rank Confirm Title", client);
     menu.SetTitle(title);
 
@@ -851,14 +891,47 @@ void PrecacheTop1Sound()
 // =============================================================================
 void ConnectDatabase()
 {
-    Database.Connect(SQL_OnConnect, RANK_DB_CONNECTION);
+    g_cvDatabase.GetString(g_szDbConfName, sizeof(g_szDbConfName));
+    TrimString(g_szDbConfName);
+    if (g_szDbConfName[0] == '\0')
+    {
+        strcopy(g_szDbConfName, sizeof(g_szDbConfName), RANK_DB_CONNECTION);
+    }
+
+    if (SQL_CheckConfig(g_szDbConfName))
+    {
+        Database.Connect(SQL_OnConnect, g_szDbConfName);
+        return;
+    }
+
+    // Una entrada elegida a mano que no existe es un error de configuración:
+    // no se cambia a SQLite en silencio para no partir los datos en dos bases.
+    if (!StrEqual(g_szDbConfName, RANK_DB_CONNECTION))
+    {
+        LogError("[Umbrella Ranked] databases.cfg has no \"%s\" entry (set by sm_rank_database). Retrying in %.0f seconds.", g_szDbConfName, RANK_DB_CONNECT_RETRY_DELAY);
+        CreateTimer(RANK_DB_CONNECT_RETRY_DELAY, Timer_RetryConnect);
+        return;
+    }
+
+    // Sin configurar nada: base SQLite local, el plugin funciona de entrada.
+    char error[256];
+    Database db = SQLite_UseDatabase(RANK_SQLITE_FALLBACK, error, sizeof(error));
+    if (db == null)
+    {
+        LogError("[Umbrella Ranked] Could not open the local SQLite database '%s': %s. Retrying in %.0f seconds.", RANK_SQLITE_FALLBACK, error, RANK_DB_CONNECT_RETRY_DELAY);
+        CreateTimer(RANK_DB_CONNECT_RETRY_DELAY, Timer_RetryConnect);
+        return;
+    }
+
+    LogMessage("[Umbrella Ranked] databases.cfg has no \"%s\" entry: using the local SQLite database data/sqlite/%s.sq3.", RANK_DB_CONNECTION, RANK_SQLITE_FALLBACK);
+    SQL_OnConnect(db, "", 0);
 }
 
 public void SQL_OnConnect(Database db, const char[] error, any data)
 {
     if (db == null)
     {
-        LogError("[Umbrella Ranked] No se pudo conectar a '%s': %s. Reintentando en %.0f segundos.", RANK_DB_CONNECTION, error, RANK_DB_CONNECT_RETRY_DELAY);
+        LogError("[Umbrella Ranked] Could not connect to '%s': %s. Retrying in %.0f seconds.", g_szDbConfName, error, RANK_DB_CONNECT_RETRY_DELAY);
         CreateTimer(RANK_DB_CONNECT_RETRY_DELAY, Timer_RetryConnect);
         return;
     }
@@ -1427,7 +1500,7 @@ public void SQL_OnDataLoaded(Database db, DBResultSet results, const char[] erro
 
     if (error[0] != '\0')
     {
-        LogError("[Umbrella Ranked] Error cargando datos de %N: %s", client, error);
+        LogError("[Umbrella Ranked] Error loading data for %N: %s", client, error);
         g_bDataLoaded[client] = false;
 
         if (g_iLoadRetryCount[client] < RANK_DB_MAX_RETRIES)
@@ -1746,7 +1819,7 @@ public Action Command_ResetRank(int client, int args)
 {
     if (client <= 0 || !IsClientInGame(client))
     {
-        ReplyToCommand(client, "[Umbrella Ranked] This command can only be used in-game.");
+        ReplyToCommand(client, "[Umbrella Ranked] %t", "Command In Game Only");
         return Plugin_Handled;
     }
 
@@ -1898,14 +1971,14 @@ public void SQL_OnRankPos(Database db, DBResultSet results, const char[] error, 
 
     if (error[0] != '\0')
     {
-        LogError("[Umbrella Ranked] Error cargando posición de rank para %N: %s", client, error);
+        LogError("[Umbrella Ranked] Error loading the rank position for %N: %s", client, error);
         CPrintToChat(client, "%t", "Rank Position Error");
         return;
     }
 
     float kdr = (g_iDeaths[client] > 0) ? float(g_iKills[client]) / float(g_iDeaths[client]) : float(g_iKills[client]);
 
-    char timeStr[32], rankName[32], buffer[256];
+    char timeStr[64], rankName[32], buffer[256];
     FormatPlayTime(client, g_iPlayTime[client], timeStr, sizeof(timeStr));
     GetPointRankName(g_iPoints[client], rankName, sizeof(rankName));
 
@@ -1954,7 +2027,7 @@ public void SQL_OnTop(Database db, DBResultSet results, const char[] error, any 
 
     if (error[0] != '\0')
     {
-        LogError("[Umbrella Ranked] Error cargando top de puntos para %N: %s", client, error);
+        LogError("[Umbrella Ranked] Error loading the points top for %N: %s", client, error);
         CPrintToChat(client, "%t", "Top Load Error");
         return;
     }
@@ -1966,18 +2039,18 @@ public void SQL_OnTop(Database db, DBResultSet results, const char[] error, any 
 
     Menu menu = new Menu(MH);
 
-    char title[64];
+    char title[128];
     Format(title, sizeof(title), "%T", "Top Title", client);
     menu.SetTitle(title);
 
     int p = 1;
     bool hasRows = false;
-    char line[128];
+    char line[256];
     while (results.FetchRow())
     {
         hasRows = true;
 
-        char n[64], entry[192];
+        char n[64], entry[256];
         results.FetchString(0, n, sizeof(n));
         SanitizePlayerName(n, sizeof(n));
 
@@ -2028,7 +2101,7 @@ public void SQL_OnTopTimeLoaded(Database db, DBResultSet results, const char[] e
 
     if (error[0] != '\0')
     {
-        LogError("[Umbrella Ranked] Error cargando top de tiempo para %N: %s", client, error);
+        LogError("[Umbrella Ranked] Error loading the playtime top for %N: %s", client, error);
         CPrintToChat(client, "%t", "Top Time Load Error");
         return;
     }
@@ -2040,18 +2113,18 @@ public void SQL_OnTopTimeLoaded(Database db, DBResultSet results, const char[] e
 
     Menu menu = new Menu(MH);
 
-    char title[64];
+    char title[128];
     Format(title, sizeof(title), "%T", "Top Time Title", client);
     menu.SetTitle(title);
 
     int p = 1;
     bool hasRows = false;
-    char line[128];
+    char line[256];
     while (results.FetchRow())
     {
         hasRows = true;
 
-        char name[64], timeStr[32];
+        char name[64], timeStr[64];
         results.FetchString(0, name, sizeof(name));
         SanitizePlayerName(name, sizeof(name));
         FormatPlayTime(client, results.FetchInt(1), timeStr, sizeof(timeStr));
@@ -2085,7 +2158,7 @@ public Action Command_Session(int client, int args)
         return Plugin_Handled;
     }
 
-    char pointsDelta[16], timeStr[32], buffer[256];
+    char pointsDelta[16], timeStr[64], buffer[256];
     FormatSignedInt(g_iSessionPoints[client], pointsDelta, sizeof(pointsDelta));
     FormatPlayTime(client, GetTime() - g_iConnectTime[client], timeStr, sizeof(timeStr));
 
@@ -2122,7 +2195,7 @@ public void SQL_OnLoadWeaponMenu(Database db, DBResultSet results, const char[] 
 
     if (error[0] != '\0')
     {
-        LogError("[Umbrella Ranked] Error cargando menú de armas para %N: %s", client, error);
+        LogError("[Umbrella Ranked] Error loading the weapon menu for %N: %s", client, error);
         CPrintToChat(client, "%t", "Weapon Menu Load Error");
         return;
     }
@@ -2134,12 +2207,12 @@ public void SQL_OnLoadWeaponMenu(Database db, DBResultSet results, const char[] 
 
     Menu menu = new Menu(MenuHandler_WeaponSelect);
 
-    char title[64];
+    char title[128];
     Format(title, sizeof(title), "%T", "Weapon Menu Title", client);
     menu.SetTitle(title);
 
     bool hasRows = false;
-    char line[128];
+    char line[256];
     while (results.FetchRow())
     {
         hasRows = true;
@@ -2210,7 +2283,7 @@ public void SQL_OnTopWeaponLoaded(Database db, DBResultSet results, const char[]
 
     if (error[0] != '\0')
     {
-        LogError("[Umbrella Ranked] Error cargando top del arma '%s' para %N: %s", weapon, client, error);
+        LogError("[Umbrella Ranked] Error loading the weapon top '%s' for %N: %s", weapon, client, error);
         CPrintToChat(client, "%t", "Weapon Top Load Error");
         return;
     }
@@ -2222,13 +2295,13 @@ public void SQL_OnTopWeaponLoaded(Database db, DBResultSet results, const char[]
 
     Menu menu = new Menu(MenuHandler_TopWeapon);
 
-    char title[64];
+    char title[128];
     Format(title, sizeof(title), "%T", "Top Weapon Title", client, weapon);
     menu.SetTitle(title);
 
     int p = 1;
     bool hasRows = false;
-    char line[128];
+    char line[256];
     while (results.FetchRow())
     {
         hasRows = true;
@@ -2310,7 +2383,7 @@ public void SQL_OnCheckWelcome(Database db, DBResultSet results, const char[] er
 
     if (error[0] != '\0')
     {
-        LogError("[Umbrella Ranked] Error comprobando bienvenida top para %N: %s", client, error);
+        LogError("[Umbrella Ranked] Error checking the top welcome for %N: %s", client, error);
         return;
     }
 
@@ -2344,14 +2417,14 @@ public void SQL_OnCheckWelcome(Database db, DBResultSet results, const char[] er
 
     if (isTop)
     {
-        char name[64], buffer[256];
+        char name[64];
         GetClientName(client, name, sizeof(name));
         SanitizePlayerName(name, sizeof(name));
 
+        // %t dentro de CPrintToChatAll: cada jugador lo recibe en su idioma.
         if (pos == 1)
         {
-            Format(buffer, sizeof(buffer), "%T", "Top1 Announce", LANG_SERVER, name);
-            CPrintToChatAll("%s", buffer);
+            CPrintToChatAll("%t", "Top1 Announce", name);
 
             char sample[PLATFORM_MAX_PATH], download[PLATFORM_MAX_PATH];
             GetTop1SoundPath(sample, sizeof(sample), download, sizeof(download));
@@ -2362,8 +2435,7 @@ public void SQL_OnCheckWelcome(Database db, DBResultSet results, const char[] er
         }
         else
         {
-            Format(buffer, sizeof(buffer), "%T", "Top5 Announce", LANG_SERVER, pos, name);
-            CPrintToChatAll("%s", buffer);
+            CPrintToChatAll("%t", "Top5 Announce", pos, name);
         }
     }
 }
