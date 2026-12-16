@@ -92,8 +92,8 @@ public Plugin myinfo =
     name = "Umbrella Ranked System",
     author = "Ayrton09",
     description = "Ranking System: Points, KDR, Time & Weapons (CS:GO/CS:S)",
-    version = "1.6.0",
-    url = ""
+    version = "1.7.0",
+    url = "https://github.com/Ayrton09/umbrella-ranked"
 };
 
 // =============================================================================
@@ -125,14 +125,14 @@ public void OnPluginStart()
     g_cvDiffStep = CreateConVar("sm_rank_diff_step", "100", "Point difference per +1 kill bonus (killing higher-ranked players is worth more).", _, true, 1.0);
     g_cvDeathMultiplier = CreateConVar("sm_rank_death_multiplier", "1.0", "Multiplier on the killer's earned points to compute the victim's loss.", _, true, 0.0);
     g_cvHeadshotBonus = CreateConVar("sm_rank_headshot_bonus", "1", "Extra points for a headshot kill.", _, true, 0.0);
-    g_cvDominationBonus = CreateConVar("sm_rank_domination_bonus", "2", "Extra points for a domination kill (CS:GO).", _, true, 0.0);
-    g_cvRevengeBonus = CreateConVar("sm_rank_revenge_bonus", "1", "Extra points for a revenge kill (CS:GO).", _, true, 0.0);
+    g_cvDominationBonus = CreateConVar("sm_rank_domination_bonus", "2", "Extra points for a domination kill.", _, true, 0.0);
+    g_cvRevengeBonus = CreateConVar("sm_rank_revenge_bonus", "1", "Extra points for a revenge kill.", _, true, 0.0);
     g_cvKnifeMultiplier = CreateConVar("sm_rank_knife_multiplier", "2.0", "Multiplier applied to the kill points for a knife kill.", _, true, 0.0);
     g_cvTaserBonus = CreateConVar("sm_rank_taser_bonus", "2", "Extra points for a taser/zeus kill (CS:GO).", _, true, 0.0);
     g_cvAssistPoints = CreateConVar("sm_rank_assist_points", "1", "Points for an assist (CS:GO only).", _, true, 0.0);
     g_cvTeamkillPenalty = CreateConVar("sm_rank_teamkill_penalty", "5", "Points lost for a teamkill.", _, true, 0.0);
     g_cvSuicidePenalty = CreateConVar("sm_rank_suicide_penalty", "3", "Points lost for suicide or world damage.", _, true, 0.0);
-    g_cvMvpPoints = CreateConVar("sm_rank_mvp_points", "1", "Points for being the round MVP (CS:GO).", _, true, 0.0);
+    g_cvMvpPoints = CreateConVar("sm_rank_mvp_points", "1", "Points for being the round MVP.", _, true, 0.0);
     g_cvBombPlant = CreateConVar("sm_rank_bomb_plant", "2", "Points for planting the bomb.", _, true, 0.0);
     g_cvBombDefuse = CreateConVar("sm_rank_bomb_defuse", "3", "Points for defusing the bomb.", _, true, 0.0);
     g_cvBombExplode = CreateConVar("sm_rank_bomb_explode", "3", "Points for your planted bomb exploding.", _, true, 0.0);
@@ -159,10 +159,7 @@ public void OnPluginStart()
     HookEvent("bomb_exploded", Event_BombExploded);
     HookEvent("hostage_rescued", Event_HostageRescued);
     HookEvent("round_end", Event_RoundEnd);
-    if (g_GameEngine == Engine_CSGO)
-    {
-        HookEvent("round_mvp", Event_RoundMVP);
-    }
+    HookEvent("round_mvp", Event_RoundMVP);
 
     StartAutoSaveTimer();
     ConnectDatabase();
@@ -825,7 +822,7 @@ void StartResetRankNow(int client)
 
     Format(deleteQuery, sizeof(deleteQuery), "DELETE FROM weapon_stats WHERE steamid = '%s'", escAuth);
 
-    Transaction txn = SQL_CreateTransaction();
+    Transaction txn = new Transaction();
     txn.AddQuery(deleteQuery);
     txn.AddQuery(saveQuery);
     g_hDatabase.Execute(txn, SQL_OnResetTransactionSuccess, SQL_OnResetTransactionFailure, pack);
@@ -1513,10 +1510,9 @@ public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast
     int atk = GetClientOfUserId(event.GetInt("attacker"));
     int vic = GetClientOfUserId(event.GetInt("userid"));
     bool headshot = event.GetBool("headshot");
-    bool csgo = (g_GameEngine == Engine_CSGO);
-    bool dominated = (csgo && event.GetInt("dominated") != 0);
-    bool revenge = (csgo && event.GetInt("revenge") != 0);
-    int assister = csgo ? GetClientOfUserId(event.GetInt("assister")) : 0;
+    bool dominated = (event.GetInt("dominated") != 0);
+    bool revenge = (event.GetInt("revenge") != 0);
+    int assister = (g_GameEngine == Engine_CSGO) ? GetClientOfUserId(event.GetInt("assister")) : 0;
 
     char weapon[64];
     event.GetString("weapon", weapon, sizeof(weapon));
@@ -1604,6 +1600,15 @@ public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast
             }
         }
 
+        return;
+    }
+
+    // Lo mató otro jugador que no rankea (bot o datos sin cargar): cuenta la
+    // muerte pero no hay puntos en juego, igual que matar a un bot no da puntos.
+    if (atk > 0 && atk != vic)
+    {
+        g_iDeaths[vic]++;
+        g_iSessionDeaths[vic]++;
         return;
     }
 
@@ -2098,8 +2103,13 @@ public Action Command_WeaponMenu(int client, int args)
         return Plugin_Handled;
     }
 
-    g_hDatabase.Query(SQL_OnLoadWeaponMenu, "SELECT DISTINCT weapon FROM weapon_stats ORDER BY weapon ASC", GetClientUserId(client));
+    QueryWeaponMenu(client);
     return Plugin_Handled;
+}
+
+void QueryWeaponMenu(int client)
+{
+    g_hDatabase.Query(SQL_OnLoadWeaponMenu, "SELECT DISTINCT weapon FROM weapon_stats ORDER BY weapon ASC", GetClientUserId(client));
 }
 
 public void SQL_OnLoadWeaponMenu(Database db, DBResultSet results, const char[] error, any data)
@@ -2255,7 +2265,11 @@ public int MenuHandler_TopWeapon(Menu menu, MenuAction action, int param1, int p
 {
     if (action == MenuAction_Cancel && param2 == MenuCancel_ExitBack)
     {
-        Command_WeaponMenu(param1, 0);
+        // Volver atrás es navegación dentro del mismo comando: sin cooldown.
+        if (g_hDatabase != null && IsClientInGame(param1))
+        {
+            QueryWeaponMenu(param1);
+        }
     }
     else if (action == MenuAction_End)
     {

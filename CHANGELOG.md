@@ -2,6 +2,21 @@
 
 All notable changes to Umbrella Ranked System are documented in this file.
 
+## [1.7.0]
+
+### Fixed
+- Domination and revenge bonuses now apply on CS:S. The game sends both fields in `player_death`, but the plugin only read them on CS:GO.
+- The round MVP reward now applies on CS:S. `round_mvp` was only hooked on CS:GO.
+- Dying to a bot (or to a player whose data is still loading) no longer counts as a suicide. It now counts as a death with no point change, instead of applying the suicide penalty.
+- The "back" button of a weapon leaderboard no longer hits the command cooldown when pressed right after opening the weapon menu.
+
+### Changed
+- CS:S servers start getting the domination (`+2`), revenge (`+1`) and MVP (`+1`) points with their current values. Set `sm_rank_domination_bonus`, `sm_rank_revenge_bonus` or `sm_rank_mvp_points` to `0` to keep the old scoring.
+- The bundled MultiColors include files are now byte-for-byte copies of Bara/Multi-Colors master.
+- The rank reset transaction uses the `Transaction` methodmap constructor.
+- The plugin info now links to the GitHub repository.
+- Built with SourceMod 1.12.0 build 7265.
+
 ## [1.6.0]
 
 ### Changed
@@ -54,7 +69,7 @@ All notable changes to Umbrella Ranked System are documented in this file.
 > The kill formula is unchanged: point-difference scaling (clamped 1–15), headshot (+1), domination (+2), revenge (+1), knife multiplier (x2.0), and the victim losing the killer's earned points.
 
 ### Fixed
-- Chat triggers (`rank`, `top`, `session`, etc.) no longer swallow normal chat messages — they only respond to the `!` and `/` prefixes.
+- Chat triggers (`rank`, `top`, `session`, etc.) no longer swallow normal chat messages: they only respond to the `!` and `/` prefixes.
 - Increased the weapon-stats flush buffer (`4096 → 8192`) to prevent data loss when a player accumulates many distinct weapons.
 - CS:GO-only `player_death` event keys (`dominated`, `revenge`, `assister`) are now read only on CS:GO.
 - Added a divide-by-zero guard for `sm_rank_diff_step`.

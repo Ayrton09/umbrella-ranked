@@ -1,6 +1,6 @@
 # Umbrella Ranked System
 
-![Version](https://img.shields.io/badge/version-1.6.0-blue)
+![Version](https://img.shields.io/badge/version-1.7.0-blue)
 ![Game](https://img.shields.io/badge/game-CS%3AGO%20%2F%20CS%3AS-orange)
 ![Platform](https://img.shields.io/badge/platform-SourceMod-green)
 ![Author](https://img.shields.io/badge/author-Ayrton09-purple)
@@ -25,7 +25,7 @@ It tracks points, rank tiers, kills, deaths, KDR, headshots, playtime, objective
 - Batched weapon stat saves and ordered async player saves.
 - Automatic database reconnect and load/save retries.
 - Translated to English, Spanish, Portuguese, Russian, and Chinese.
-- Compatible with CS:GO and CS:S (CS:GO-only events such as assist/MVP/taser are skipped on CS:S).
+- Compatible with CS:GO and CS:S (assists and taser kills only exist in CS:GO and are skipped on CS:S).
 
 ## Requirements
 
@@ -133,13 +133,13 @@ All scoring values are configurable. They are written to `cfg/sourcemod/umbrella
 | CVar | Default | Description |
 | --- | ---: | --- |
 | `sm_rank_headshot_bonus` | `1` | Extra points for a headshot kill. |
-| `sm_rank_domination_bonus` | `2` | Extra points for a domination kill (CS:GO). |
-| `sm_rank_revenge_bonus` | `1` | Extra points for a revenge kill (CS:GO). |
+| `sm_rank_domination_bonus` | `2` | Extra points for a domination kill. |
+| `sm_rank_revenge_bonus` | `1` | Extra points for a revenge kill. |
 | `sm_rank_taser_bonus` | `2` | Extra points for a taser/zeus kill (CS:GO). |
 | `sm_rank_assist_points` | `1` | Points for an assist (CS:GO only). |
 | `sm_rank_teamkill_penalty` | `5` | Points lost for a teamkill. |
 | `sm_rank_suicide_penalty` | `3` | Points lost for suicide or world damage. |
-| `sm_rank_mvp_points` | `1` | Points for being the round MVP (CS:GO). |
+| `sm_rank_mvp_points` | `1` | Points for being the round MVP. |
 | `sm_rank_bomb_plant` | `2` | Points for planting the bomb. |
 | `sm_rank_bomb_defuse` | `3` | Points for defusing the bomb. |
 | `sm_rank_bomb_explode` | `3` | Points for your planted bomb exploding. |
@@ -178,20 +178,21 @@ The result is clamped between `sm_rank_kill_min` (`1`) and `sm_rank_kill_max` (`
 This means killing stronger players gives more points, killing weaker players gives fewer points, and dying to a weaker player removes more points.
 
 When you die, you lose the killer's earned kill points multiplied by `sm_rank_death_multiplier` (default `1.0`).
+Dying to a bot (or to a player whose data is still loading) counts as a death but costs no points, the same way killing a bot gives none.
 
 Bonuses and penalties (all configurable, see the CVars section):
 
 | Event | Points | CVar |
 | --- | ---: | --- |
 | Headshot | `+1` | `sm_rank_headshot_bonus` |
-| Domination (CS:GO) | `+2` | `sm_rank_domination_bonus` |
-| Revenge (CS:GO) | `+1` | `sm_rank_revenge_bonus` |
+| Domination | `+2` | `sm_rank_domination_bonus` |
+| Revenge | `+1` | `sm_rank_revenge_bonus` |
 | Knife kill | `x2` | `sm_rank_knife_multiplier` |
 | Taser kill (CS:GO) | `+2` | `sm_rank_taser_bonus` |
 | Assist (CS:GO) | `+1` | `sm_rank_assist_points` |
 | Teamkill | `-5` | `sm_rank_teamkill_penalty` |
 | Suicide/world damage | `-3` | `sm_rank_suicide_penalty` |
-| Round MVP (CS:GO) | `+1` | `sm_rank_mvp_points` |
+| Round MVP | `+1` | `sm_rank_mvp_points` |
 | Bomb planted | `+2` | `sm_rank_bomb_plant` |
 | Bomb defused | `+3` | `sm_rank_bomb_defuse` |
 | Bomb exploded | `+3` | `sm_rank_bomb_explode` |
