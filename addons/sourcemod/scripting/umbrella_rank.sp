@@ -26,10 +26,10 @@ bool g_bDbConnectStarted;
 // no está o es de otra versión, y cada mensaje de chat tiraría un error.
 static const char g_szRequiredPhrases[][] =
 {
-    "Rank Message", "Not Ranked", "Top1 Announce", "Top5 Announce", "Cooldown Message",
+    "Rank Line", "Unranked Line", "Stats Line", "Top1 Welcome", "Top5 Welcome", "Cooldown Message",
     "Points Kill Change", "Points Death Change", "Points Teamkill Penalty", "Points Suicide Penalty",
     "Points Assist", "Points MVP", "Objective Bomb Planted", "Objective Bomb Defused",
-    "Objective Bomb Exploded", "Objective Hostage Rescued", "Session Message", "Rank Disabled",
+    "Objective Bomb Exploded", "Objective Hostage Rescued", "Session Line", "Rank Disabled",
     "Rank Not Enough Players", "Data Loading", "Command In Game Only", "Time Format Days", "Time Format",
     "Top Time Title", "Time Line First", "Time Line Rest", "Top Title", "Top Line First", "Top Line Rest",
     "Weapon Menu Title", "Top Weapon Title", "Weapon Line First", "Weapon Line Rest",
@@ -37,6 +37,22 @@ static const char g_szRequiredPhrases[][] =
     "No Playtime Yet", "Weapon Menu Load Error", "No Weapons Yet", "Weapon Top Load Error",
     "No Weapon Kills Yet", "Reset Rank Cooldown", "Reset Rank Success", "Reset Rank Error",
     "Reset Rank In Progress", "Reset Rank Confirm Title", "Reset Rank Confirm Yes", "Reset Rank Confirm No"
+};
+
+// Tiers de mayor a menor: puntos mínimos, nombre y color.
+// CS:S usa colores con nombre de MoreColors; CS:GO solo tiene su paleta fija de colors.inc.
+static const int g_iRankTierMinPoints[] = { 5000, 3000, 2500, 2000, 1600, 1300, 1000, 0 };
+static const char g_szRankTierNames[][] =
+{
+    "Challenger", "Grand Master", "Master", "Diamond", "Platinum", "Gold", "Silver", "Bronze"
+};
+static const char g_szRankTierColorCSS[][] =
+{
+    "{fuchsia}", "{crimson}", "{mediumpurple}", "{deepskyblue}", "{turquoise}", "{gold}", "{silver}", "{peru}"
+};
+static const char g_szRankTierColorCSGO[][] =
+{
+    "{darkred}", "{lightred}", "{orchid}", "{darkblue}", "{bluegrey}", "{yellow}", "{grey}", "{orange}"
 };
 
 int g_iKills[MAXPLAYERS + 1];
@@ -113,7 +129,7 @@ public Plugin myinfo =
     name = "Umbrella Ranked System",
     author = "Ayrton09",
     description = "Ranking System: Points, KDR, Time & Weapons (CS:GO/CS:S)",
-    version = "1.8.0",
+    version = "1.9.0",
     url = "https://github.com/Ayrton09/umbrella-ranked"
 };
 
@@ -146,12 +162,12 @@ public void OnPluginStart()
     g_cvKillMin = CreateConVar("sm_rank_kill_min", "1", "Minimum points a kill can grant (after difference bonus, before other bonuses).", _, true, 0.0);
     g_cvKillMax = CreateConVar("sm_rank_kill_max", "15", "Maximum points a kill can grant (after difference bonus, before other bonuses).", _, true, 0.0);
     g_cvDiffStep = CreateConVar("sm_rank_diff_step", "100", "Point difference per +1 kill bonus (killing higher-ranked players is worth more).", _, true, 1.0);
-    g_cvDeathMultiplier = CreateConVar("sm_rank_death_multiplier", "1.0", "Multiplier on the killer's earned points to compute the victim's loss.", _, true, 0.0);
-    g_cvHeadshotBonus = CreateConVar("sm_rank_headshot_bonus", "1", "Extra points for a headshot kill.", _, true, 0.0);
-    g_cvDominationBonus = CreateConVar("sm_rank_domination_bonus", "2", "Extra points for a domination kill.", _, true, 0.0);
-    g_cvRevengeBonus = CreateConVar("sm_rank_revenge_bonus", "1", "Extra points for a revenge kill.", _, true, 0.0);
-    g_cvKnifeMultiplier = CreateConVar("sm_rank_knife_multiplier", "2.0", "Multiplier applied to the kill points for a knife kill.", _, true, 0.0);
-    g_cvTaserBonus = CreateConVar("sm_rank_taser_bonus", "2", "Extra points for a taser/zeus kill (CS:GO).", _, true, 0.0);
+    g_cvDeathMultiplier = CreateConVar("sm_rank_death_multiplier", "1.0", "Multiplier on the base kill points (without bonuses) to compute what the victim loses.", _, true, 0.0);
+    g_cvHeadshotBonus = CreateConVar("sm_rank_headshot_bonus", "1", "Extra points for a headshot kill (killer only, the victim does not lose them).", _, true, 0.0);
+    g_cvDominationBonus = CreateConVar("sm_rank_domination_bonus", "2", "Extra points for a domination kill (killer only, the victim does not lose them).", _, true, 0.0);
+    g_cvRevengeBonus = CreateConVar("sm_rank_revenge_bonus", "1", "Extra points for a revenge kill (killer only, the victim does not lose them).", _, true, 0.0);
+    g_cvKnifeMultiplier = CreateConVar("sm_rank_knife_multiplier", "2.0", "Multiplier on the killer's points for a knife kill (the victim only loses the base points).", _, true, 0.0);
+    g_cvTaserBonus = CreateConVar("sm_rank_taser_bonus", "2", "Extra points for a taser/zeus kill (CS:GO, killer only).", _, true, 0.0);
     g_cvAssistPoints = CreateConVar("sm_rank_assist_points", "1", "Points for an assist (CS:GO only).", _, true, 0.0);
     g_cvTeamkillPenalty = CreateConVar("sm_rank_teamkill_penalty", "5", "Points lost for a teamkill.", _, true, 0.0);
     g_cvSuicidePenalty = CreateConVar("sm_rank_suicide_penalty", "3", "Points lost for suicide or world damage.", _, true, 0.0);
@@ -371,7 +387,9 @@ bool CheckRankAvailability(int client)
     return true;
 }
 
-int CalculateKillPoints(int attacker, int victim, bool headshot, bool dominated, bool revenge, const char[] weapon)
+// Parte base de la kill: depende solo de la diferencia de puntos. Es lo único
+// que pierde la víctima; los bonus se suman aparte y solo para el atacante.
+int CalculateBaseKillPoints(int attacker, int victim)
 {
     int diffStep = g_cvDiffStep.IntValue;
     if (diffStep < 1)
@@ -380,10 +398,11 @@ int CalculateKillPoints(int attacker, int victim, bool headshot, bool dominated,
     }
 
     int diffBonus = (g_iPoints[victim] - g_iPoints[attacker]) / diffStep;
-    int points = g_cvKillBase.IntValue + diffBonus;
+    return ClampInt(g_cvKillBase.IntValue + diffBonus, g_cvKillMin.IntValue, g_cvKillMax.IntValue);
+}
 
-    points = ClampInt(points, g_cvKillMin.IntValue, g_cvKillMax.IntValue);
-
+int AddKillBonuses(int points, bool headshot, bool dominated, bool revenge, const char[] weapon)
+{
     if (headshot)
     {
         points += g_cvHeadshotBonus.IntValue;
@@ -412,15 +431,21 @@ int CalculateKillPoints(int attacker, int victim, bool headshot, bool dominated,
     return points;
 }
 
-void FormatSignedInt(int value, char[] buffer, int maxlen)
+// Puntos de sesión con su color: verde si ganó, rojo si perdió, gris si quedó igual.
+void FormatSessionPoints(int value, char[] buffer, int maxlen)
 {
     if (value > 0)
     {
-        Format(buffer, maxlen, "+%d", value);
-        return;
+        Format(buffer, maxlen, "{green}+%d", value);
     }
-
-    Format(buffer, maxlen, "%d", value);
+    else if (value < 0)
+    {
+        Format(buffer, maxlen, "{red}%d", value);
+    }
+    else
+    {
+        strcopy(buffer, maxlen, "{grey}0");
+    }
 }
 
 bool IsValidRankClient(int client)
@@ -428,39 +453,33 @@ bool IsValidRankClient(int client)
     return (client > 0 && client <= MaxClients && IsClientInGame(client) && !IsFakeClient(client) && g_bDataLoaded[client] && !g_bResetInProgress[client]);
 }
 
-void GetPointRankName(int points, char[] buffer, int maxlen)
+int GetPointTier(int points)
 {
-    if (points >= 5000)
+    int last = sizeof(g_iRankTierMinPoints) - 1;
+    for (int i = 0; i < last; i++)
     {
-        strcopy(buffer, maxlen, "Challenger");
+        if (points >= g_iRankTierMinPoints[i])
+        {
+            return i;
+        }
     }
-    else if (points >= 3000)
+
+    return last;
+}
+
+// Nombre del rango con el tag de color de su tier delante ({gold}Gold).
+// MultiColors reemplaza el tag al imprimir, también cuando viene como argumento.
+void FormatColoredRank(int points, char[] buffer, int maxlen)
+{
+    int tier = GetPointTier(points);
+
+    if (g_GameEngine == Engine_CSGO)
     {
-        strcopy(buffer, maxlen, "Grand Master");
-    }
-    else if (points >= 2500)
-    {
-        strcopy(buffer, maxlen, "Master");
-    }
-    else if (points >= 2000)
-    {
-        strcopy(buffer, maxlen, "Diamond");
-    }
-    else if (points >= 1600)
-    {
-        strcopy(buffer, maxlen, "Platinum");
-    }
-    else if (points >= 1300)
-    {
-        strcopy(buffer, maxlen, "Gold");
-    }
-    else if (points >= 1000)
-    {
-        strcopy(buffer, maxlen, "Silver");
+        Format(buffer, maxlen, "%s%s", g_szRankTierColorCSGO[tier], g_szRankTierNames[tier]);
     }
     else
     {
-        strcopy(buffer, maxlen, "Bronze");
+        Format(buffer, maxlen, "%s%s", g_szRankTierColorCSS[tier], g_szRankTierNames[tier]);
     }
 }
 
@@ -1622,8 +1641,17 @@ public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast
             return;
         }
 
-        int points = CalculateKillPoints(atk, vic, headshot, dominated, revenge, weapon);
-        int victimLoss = RoundToCeil(float(points) * g_cvDeathMultiplier.FloatValue);
+        int basePoints = CalculateBaseKillPoints(atk, vic);
+        int points = AddKillBonuses(basePoints, headshot, dominated, revenge, weapon);
+        int victimLoss = RoundToCeil(float(basePoints) * g_cvDeathMultiplier.FloatValue);
+
+        // Una cuenta en 0 ya no puede perder nada: si matarla diera puntos, se podría
+        // farmear sin límite. La kill y sus stats se cuentan igual.
+        bool victimAtFloor = (g_iPoints[vic] <= RANK_MIN_POINTS);
+        if (victimAtFloor)
+        {
+            points = 0;
+        }
 
         g_iKills[atk]++;
         g_iSessionKills[atk]++;
@@ -1662,7 +1690,7 @@ public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast
         }
 
         bool validAssister = (assister > 0 && assister <= MaxClients && assister != atk && assister != vic && !IsFakeClient(assister) && g_bDataLoaded[assister] && !g_bResetInProgress[assister]);
-        if (validAssister && GetClientTeam(assister) != GetClientTeam(vic))
+        if (validAssister && !victimAtFloor && GetClientTeam(assister) != GetClientTeam(vic))
         {
             int appliedAssist = ApplyPointDelta(assister, g_cvAssistPoints.IntValue);
             if (appliedAssist > 0)
@@ -1978,9 +2006,9 @@ public void SQL_OnRankPos(Database db, DBResultSet results, const char[] error, 
 
     float kdr = (g_iDeaths[client] > 0) ? float(g_iKills[client]) / float(g_iDeaths[client]) : float(g_iKills[client]);
 
-    char timeStr[64], rankName[32], buffer[256];
+    char timeStr[64], rankName[48];
     FormatPlayTime(client, g_iPlayTime[client], timeStr, sizeof(timeStr));
-    GetPointRankName(g_iPoints[client], rankName, sizeof(rankName));
+    FormatColoredRank(g_iPoints[client], rankName, sizeof(rankName));
 
     int pos = 0;
     if (results != null && results.FetchRow())
@@ -1988,16 +2016,17 @@ public void SQL_OnRankPos(Database db, DBResultSet results, const char[] error, 
         pos = results.FetchInt(0);
     }
 
+    // Dos líneas: con todos los colores en una sola, el mensaje no entra en el chat.
     if (pos > 0)
     {
-        Format(buffer, sizeof(buffer), "%T", "Rank Message", client, pos, rankName, g_iPoints[client], g_iKills[client], g_iDeaths[client], kdr, g_iHeadshots[client], timeStr);
+        CPrintToChat(client, "%t", "Rank Line", pos, rankName, g_iPoints[client]);
     }
     else
     {
-        Format(buffer, sizeof(buffer), "%T", "Not Ranked", client, rankName, g_iPoints[client], g_iKills[client], g_iDeaths[client], kdr, g_iHeadshots[client], timeStr);
+        CPrintToChat(client, "%t", "Unranked Line", rankName, g_iPoints[client]);
     }
 
-    CPrintToChat(client, "%s", buffer);
+    CPrintToChat(client, "%t", "Stats Line", g_iKills[client], g_iDeaths[client], kdr, g_iHeadshots[client], timeStr);
 }
 
 public Action Command_Top(int client, int args)
@@ -2158,13 +2187,13 @@ public Action Command_Session(int client, int args)
         return Plugin_Handled;
     }
 
-    char pointsDelta[16], timeStr[64], buffer[256];
-    FormatSignedInt(g_iSessionPoints[client], pointsDelta, sizeof(pointsDelta));
+    char pointsDelta[24], timeStr[64];
+    FormatSessionPoints(g_iSessionPoints[client], pointsDelta, sizeof(pointsDelta));
     FormatPlayTime(client, GetTime() - g_iConnectTime[client], timeStr, sizeof(timeStr));
 
     float kdr = (g_iSessionDeaths[client] > 0) ? float(g_iSessionKills[client]) / float(g_iSessionDeaths[client]) : float(g_iSessionKills[client]);
-    Format(buffer, sizeof(buffer), "%T", "Session Message", client, pointsDelta, g_iSessionKills[client], g_iSessionDeaths[client], kdr, g_iSessionHeadshots[client], g_iSessionObjectives[client], timeStr);
-    CPrintToChat(client, "%s", buffer);
+    CPrintToChat(client, "%t", "Session Line", pointsDelta, g_iSessionObjectives[client]);
+    CPrintToChat(client, "%t", "Stats Line", g_iSessionKills[client], g_iSessionDeaths[client], kdr, g_iSessionHeadshots[client], timeStr);
 
     return Plugin_Handled;
 }
@@ -2365,7 +2394,7 @@ public Action Timer_CheckWelcome(Handle timer, any userid)
 
     char query[512];
     Format(query, sizeof(query),
-        "SELECT steamid FROM player_stats WHERE kills >= %d ORDER BY points DESC, kills DESC, deaths ASC, playtime DESC, name ASC LIMIT 5",
+        "SELECT steamid, points FROM player_stats WHERE kills >= %d ORDER BY points DESC, kills DESC, deaths ASC, playtime DESC, name ASC LIMIT 5",
         g_cvMinKills.IntValue
     );
 
@@ -2399,6 +2428,7 @@ public void SQL_OnCheckWelcome(Database db, DBResultSet results, const char[] er
     }
 
     int pos = 1;
+    int topPoints = 0;
     bool isTop = false;
 
     while (results.FetchRow())
@@ -2408,6 +2438,7 @@ public void SQL_OnCheckWelcome(Database db, DBResultSet results, const char[] er
 
         if (StrEqual(tsid, auth))
         {
+            topPoints = results.FetchInt(1);
             isTop = true;
             break;
         }
@@ -2417,14 +2448,15 @@ public void SQL_OnCheckWelcome(Database db, DBResultSet results, const char[] er
 
     if (isTop)
     {
-        char name[64];
+        char name[64], rankName[48];
         GetClientName(client, name, sizeof(name));
         SanitizePlayerName(name, sizeof(name));
+        FormatColoredRank(topPoints, rankName, sizeof(rankName));
 
         // %t dentro de CPrintToChatAll: cada jugador lo recibe en su idioma.
         if (pos == 1)
         {
-            CPrintToChatAll("%t", "Top1 Announce", name);
+            CPrintToChatAll("%t", "Top1 Welcome", name, rankName);
 
             char sample[PLATFORM_MAX_PATH], download[PLATFORM_MAX_PATH];
             GetTop1SoundPath(sample, sizeof(sample), download, sizeof(download));
@@ -2435,7 +2467,7 @@ public void SQL_OnCheckWelcome(Database db, DBResultSet results, const char[] er
         }
         else
         {
-            CPrintToChatAll("%t", "Top5 Announce", pos, name);
+            CPrintToChatAll("%t", "Top5 Welcome", pos, name, rankName);
         }
     }
 }

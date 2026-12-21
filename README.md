@@ -1,6 +1,6 @@
 # Umbrella Ranked System
 
-![Version](https://img.shields.io/badge/version-1.8.0-blue)
+![Version](https://img.shields.io/badge/version-1.9.0-blue)
 ![Game](https://img.shields.io/badge/game-CS%3AS%20%2F%20CS%3AGO-orange)
 ![Platform](https://img.shields.io/badge/platform-SourceMod%201.11%2B-green)
 ![Author](https://img.shields.io/badge/author-Ayrton09-purple)
@@ -17,6 +17,7 @@ It tracks points, rank tiers, kills, deaths, KDR, headshots, objectives, playtim
 - Bonuses for headshots, dominations, revenges, knife kills, round MVP and objectives (bomb and hostages), plus team win/loss adjustments.
 - Penalties for teamkills and suicides. Dying to a bot costs no points.
 - Top players, top playtime, weapon leaderboards and session stats.
+- Colored chat: every rank tier has its own color, and each stat is shown in a color of its own.
 - Works out of the box with a local SQLite database, or with MySQL/MariaDB.
 - Every scoring value is a ConVar: tune it without recompiling.
 - Translated to all 33 SourceMod languages. Each player reads the messages in their own game language.
@@ -88,10 +89,10 @@ Notes:
 
 | Command | Description |
 | --- | --- |
-| `!rank` | Your rank position, points, tier, KDR, headshots and playtime. |
+| `!rank` | Two chat lines: your position, tier (in its color) and points, then kills, deaths, KDR, headshots and playtime. |
 | `!top` | Top players by points. |
 | `!toptime` | Most active players by playtime. |
-| `!session` | Points, kills, deaths, KDR, headshots, objectives and time for the current session. |
+| `!session` | Two chat lines: session points (green if gained, red if lost) and objectives, then kills, deaths, KDR, headshots and time. |
 | `!topweapons` / `!toparmas` | Weapon leaderboards. |
 | `!resetrank` / `!rrank` | Resets combat and weapon stats (asks for confirmation). Playtime is kept, and points only go back to `sm_rank_start_points` if you are above it. |
 
@@ -125,8 +126,8 @@ All of them are written to `cfg/sourcemod/umbrella_ranked.cfg` on first start.
 | `sm_rank_kill_min` | `1` | Minimum points a kill can give (after the difference bonus, before other bonuses). |
 | `sm_rank_kill_max` | `15` | Maximum points a kill can give (after the difference bonus, before other bonuses). |
 | `sm_rank_diff_step` | `100` | Point difference worth `+1` kill point. |
-| `sm_rank_death_multiplier` | `1.0` | Share of the killer's points that the victim loses. |
-| `sm_rank_knife_multiplier` | `2.0` | Multiplier for knife kills. |
+| `sm_rank_death_multiplier` | `1.0` | Share of the base kill points (without bonuses) that the victim loses. |
+| `sm_rank_knife_multiplier` | `2.0` | Multiplier on the killer's points for knife kills. |
 
 ### Bonuses and penalties
 
@@ -155,7 +156,9 @@ Kill points depend on the point difference between victim and killer:
 kill_points = sm_rank_kill_base + (victim_points - killer_points) / sm_rank_diff_step
 ```
 
-With the defaults that is `2 + (victim_points - killer_points) / 100`, limited to `1` to `15` before bonuses. Killing stronger players is worth more, and dying to a weaker player costs more: the victim loses the killer's points multiplied by `sm_rank_death_multiplier`.
+With the defaults that is `2 + (victim_points - killer_points) / 100`, limited to `1` to `15`. Killing stronger players is worth more, and dying to a weaker player costs more.
+
+The victim loses these base points multiplied by `sm_rank_death_multiplier`. Bonuses (headshot, domination, revenge, knife, taser) are added for the killer only: the victim does not lose them.
 
 | Event | Default | CVar |
 | --- | ---: | --- |
@@ -173,20 +176,23 @@ With the defaults that is `2 + (victim_points - killer_points) / 100`, limited t
 | Suicide or world damage | `-3` | `sm_rank_suicide_penalty` |
 
 Bots never give or take points: killing a bot gives nothing, and dying to one only counts as a death.
+Killing a player who is already at `0` points gives no points (the kill and its stats still count): that player cannot lose anything, so an account at `0` cannot be farmed.
 Points never go below `0`.
 
 ## Rank tiers
 
-| Tier | Points |
-| --- | ---: |
-| Bronze | below `1000` |
-| Silver | `1000+` |
-| Gold | `1300+` |
-| Platinum | `1600+` |
-| Diamond | `2000+` |
-| Master | `2500+` |
-| Grand Master | `3000+` |
-| Challenger | `5000+` |
+| Tier | Points | Chat color on CS:S |
+| --- | ---: | --- |
+| Bronze | below `1000` | `#CD853F` (peru) |
+| Silver | `1000+` | `#C0C0C0` (silver) |
+| Gold | `1300+` | `#FFD700` (gold) |
+| Platinum | `1600+` | `#40E0D0` (turquoise) |
+| Diamond | `2000+` | `#00BFFF` (deep sky blue) |
+| Master | `2500+` | `#9370D8` (medium purple) |
+| Grand Master | `3000+` | `#DC143C` (crimson) |
+| Challenger | `5000+` | `#FF00FF` (fuchsia) |
+
+The tier color is used in `!rank` and in the top 1 and top 5 join announcements. CS:GO only has a fixed set of chat colors, so there each tier uses the closest one.
 
 ## Translations
 

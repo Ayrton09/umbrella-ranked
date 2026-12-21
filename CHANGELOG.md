@@ -2,6 +2,27 @@
 
 All notable changes to Umbrella Ranked System are documented in this file.
 
+## [1.9.0]
+
+### Added
+- Each rank tier has its own chat color: Bronze, Silver, Gold, Platinum, Diamond, Master, Grand Master and Challenger. On CS:GO each tier uses the closest of the game's chat colors.
+- The top 1 and top 5 join announcements show the player's rank in its tier color.
+
+### Fixed
+- Killing a player who is already at 0 points no longer gives points. That player could not lose anything, so an account at 0 could be farmed without limit. The kill and its stats still count.
+
+### Changed
+- The victim now loses only the base kill points (the part that depends on the point difference), multiplied by `sm_rank_death_multiplier`. Headshot, domination, revenge, knife and taser bonuses are added for the killer only. Before, the victim also paid the killer's bonuses, so a headshot death cost one point more and a knife death cost double.
+- `!rank` and `!session` print two lines: first position, rank and points (or session points and objectives), then the stats. Each stat has its own color: kills green, deaths red, KDR yellow, headshots orange, playtime olive. With every color on a single line the message would not fit in the chat.
+- Session points are green when gained, red when lost and grey when unchanged.
+- Player names in chat messages are light blue instead of dark purple, which was hard to read on CS:S.
+- "Unranked" is shown in grey.
+- Built with SourceMod 1.12.0 build 7265.
+
+### Upgrade notes
+- Scoring changes on existing servers: deaths cost less when the killer gets bonuses, and killing a player at 0 points gives nothing.
+- Upload the new `umbrella_ranked.phrases.txt` together with the plugin: the rank, session and top join messages have new phrases and the plugin will not load with the 1.8.0 file. If you customized those messages, move your changes to `Rank Line`, `Unranked Line`, `Stats Line`, `Session Line`, `Top1 Welcome` and `Top5 Welcome`.
+
 ## [1.8.0]
 
 ### Added
